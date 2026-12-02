@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { POLL_MS } from '@/lib/constants';
+import { startSafetyPoll } from '@/lib/safetyPoll';
 import { getSupabase } from '@/lib/supabase/client';
 import type { Ride } from '@/lib/types';
 
@@ -39,6 +40,7 @@ export function useMyRides(role: 'boda' | 'client', userId: string | undefined) 
     const supabase = getSupabase();
     const column = role === 'boda' ? 'boda_id' : 'client_id';
     void reload();
+    let realtimeUp = false;
 
     const channel = supabase
       .channel(`my-rides-${userId}`)
@@ -55,16 +57,18 @@ export function useMyRides(role: 'boda' | 'client', userId: string | undefined) 
           setLoaded(true);
         },
       )
-      .subscribe();
+      .subscribe((status) => {
+        realtimeUp = status === 'SUBSCRIBED';
+      });
 
-    const poll = setInterval(() => document.visibilityState === 'visible' && void reload(), POLL_MS);
+    const stopPoll = startSafetyPoll(() => void reload(), POLL_MS, () => realtimeUp);
     const onVisible = () => document.visibilityState === 'visible' && void reload();
     document.addEventListener('visibilitychange', onVisible);
     window.addEventListener('online', onVisible);
 
     return () => {
       aliveRef.current = false;
-      clearInterval(poll);
+      stopPoll();
       document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener('online', onVisible);
       void supabase.removeChannel(channel);

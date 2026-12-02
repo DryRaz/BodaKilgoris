@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { POLL_MS } from '@/lib/constants';
+import { startSafetyPoll } from '@/lib/safetyPoll';
 import { getSupabase } from '@/lib/supabase/client';
 import type { RideItem } from '@/lib/types';
 
@@ -28,16 +29,19 @@ export function useRideItems(rideId: string | undefined, enabled = true) {
     if (!rideId || !enabled) return;
     const supabase = getSupabase();
     void reload();
+    let realtimeUp = false;
     const channel = supabase
       .channel(`ride-items-${rideId}-${Math.random().toString(36).slice(2, 8)}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'ride_items', filter: `ride_id=eq.${rideId}` }, () => void reload())
-      .subscribe();
-    const poll = setInterval(() => document.visibilityState === 'visible' && void reload(), POLL_MS);
+      .subscribe((status) => {
+        realtimeUp = status === 'SUBSCRIBED';
+      });
+    const stopPoll = startSafetyPoll(() => void reload(), POLL_MS, () => realtimeUp);
     const onVisible = () => document.visibilityState === 'visible' && void reload();
     document.addEventListener('visibilitychange', onVisible);
     return () => {
       alive.current = false;
-      clearInterval(poll);
+      stopPoll();
       document.removeEventListener('visibilitychange', onVisible);
       void supabase.removeChannel(channel);
     };

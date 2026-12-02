@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { POLL_MS } from '@/lib/constants';
+import { startSafetyPoll } from '@/lib/safetyPoll';
 import { getSupabase } from '@/lib/supabase/client';
 import type { BodaLocation } from '@/lib/types';
 
@@ -24,6 +25,7 @@ export function useBodaPosition(bodaId: string | undefined, enabled: boolean) {
       if (alive && data) setPosition(data as BodaLocation);
     };
     void load();
+    let realtimeUp = false;
     const channel = supabase
       .channel(`boda-pos-${bodaId}`)
       .on(
@@ -33,11 +35,13 @@ export function useBodaPosition(bodaId: string | undefined, enabled: boolean) {
           if (payload.eventType !== 'DELETE') setPosition(payload.new as BodaLocation);
         },
       )
-      .subscribe();
-    const poll = setInterval(() => document.visibilityState === 'visible' && void load(), POLL_MS);
+      .subscribe((status) => {
+        realtimeUp = status === 'SUBSCRIBED';
+      });
+    const stopPoll = startSafetyPoll(() => void load(), POLL_MS, () => realtimeUp);
     return () => {
       alive = false;
-      clearInterval(poll);
+      stopPoll();
       void supabase.removeChannel(channel);
     };
   }, [bodaId, enabled]);

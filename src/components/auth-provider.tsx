@@ -20,6 +20,8 @@ interface AuthState {
 
 interface AuthApi extends AuthState {
   refresh: () => Promise<void>;
+  /** Re-reads only the Boda row (approval, availability): 1 request instead of 2. */
+  refreshBoda: () => Promise<void>;
   signOut: () => Promise<void>;
 }
 
@@ -55,17 +57,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const supabase = getSupabase();
       // A failed query (phone just woke up, network not back yet) is NOT "no profile": answering null here
       // used to make useRequireRole bounce the Boda to the login screen right after returning from the camera.
-      const profileRes = await supabase.from('profiles').select('*').eq('id', user.id).maybeSingle();
+      // Both queries leave together: on a mobile network every sequential request costs a full round trip.
+      // (RLS only returns a boda_profiles row to its owner, so for a client / admin it is simply empty.)
+      const [profileRes, bodaRes] = await Promise.all([
+        supabase.from('profiles').select('*').eq('id', user.id).maybeSingle(),
+        supabase.from('boda_profiles').select('*').eq('user_id', user.id).maybeSingle(),
+      ]);
       const profile = profileRes.data;
       let boda: BodaProfile | null = null;
       let failed = !!profileRes.error;
       if (!failed && profile?.role === 'boda') {
-        const res = await supabase.from('boda_profiles').select('*').eq('user_id', user.id).maybeSingle();
-        failed = !!res.error;
-        boda = res.data as BodaProfile | null;
+        failed = !!bodaRes.error;
+        boda = bodaRes.data as BodaProfile | null;
       }
       if (failed) {
-        logClient('auth.profile_load_failed', { error: profileRes.error?.message ?? 'boda_profiles' }, 'warn');
+        logClient('auth.profile_load_failed', { error: profileRes.error?.message ?? bodaRes.error?.message ?? 'boda_profiles' }, 'warn');
         setState((prev) => ({ ...prev, user: prev.user?.id === user.id ? prev.user : user, loading: false, loadError: true }));
         return;
       }
@@ -101,6 +107,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await load(data.session?.user ?? null);
   }, [load]);
 
+  const refreshBoda = useCallback(async () => {
+    const uid = loadedFor.current;
+    if (!uid) return;
+    const { data, error } = await getSupabase().from('boda_profiles').select('*').eq('user_id', uid).maybeSingle();
+    if (error) return; // keep what we have; the next refresh retries
+    setState((prev) => (prev.user?.id === uid ? { ...prev, boda: data as BodaProfile | null } : prev));
+  }, []);
+
   const refreshRef = useRef(refresh);
   useEffect(() => {
     refreshRef.current = refresh;
@@ -126,7 +140,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     router.replace('/');
   }, [router]);
 
-  const value = useMemo(() => ({ ...state, refresh, signOut }), [state, refresh, signOut]);
+  const value = useMemo(() => ({ ...state, refresh, refreshBoda, signOut }), [state, refresh, refreshBoda, signOut]);
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 

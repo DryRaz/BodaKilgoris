@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { startSafetyPoll } from '@/lib/safetyPoll';
 import { getSupabase } from '@/lib/supabase/client';
 import type { AvailableBoda } from '@/lib/types';
 
@@ -31,6 +32,7 @@ export function useAvailableBodas(enabled: boolean) {
     if (!enabled) return;
     const supabase = getSupabase();
     void reload();
+    let realtimeUp = false;
 
     const scheduleReload = () => {
       if (debounce.current) clearTimeout(debounce.current);
@@ -54,14 +56,16 @@ export function useAvailableBodas(enabled: boolean) {
           prev.map((b) => (b.id === row.boda_id ? { ...b, lat: row.lat, lng: row.lng, updated_at: row.updated_at } : b)),
         );
       })
-      .subscribe();
+      .subscribe((status) => {
+        realtimeUp = status === 'SUBSCRIBED';
+      });
 
-    const poll = setInterval(() => document.visibilityState === 'visible' && void reload(), REFETCH_MS);
+    const stopPoll = startSafetyPoll(() => void reload(), REFETCH_MS, () => realtimeUp);
     const onVisible = () => document.visibilityState === 'visible' && void reload();
     document.addEventListener('visibilitychange', onVisible);
 
     return () => {
-      clearInterval(poll);
+      stopPoll();
       if (debounce.current) clearTimeout(debounce.current);
       document.removeEventListener('visibilitychange', onVisible);
       void supabase.removeChannel(channel);
