@@ -19,8 +19,16 @@ export async function POST(request: Request) {
   }
 
   const admin = createSupabaseAdminClient();
-  const { data: profile } = await admin.from('profiles').select('role, language').eq('id', data.user.id).maybeSingle();
+  const { data: profile, error: profileErr } = await admin.from('profiles').select('role, language').eq('id', data.user.id).maybeSingle();
+  if (profileErr) {
+    // The password was RIGHT: the server could not read the profile (wrong / revoked SUPABASE_SERVICE_ROLE_KEY,
+    // table missing...). That is a configuration problem, not "wrong password": say so and log the cause.
+    logError('admin/login:read-profile', profileErr, { route: 'admin/login' });
+    await supabase.auth.signOut();
+    return jsonError('generic', 500);
+  }
   if (profile?.role !== 'admin') {
+    logError('admin/login:not-an-admin', { message: 'signed in but profiles.role is not admin (or no profile row)' }, { route: 'admin/login', hasProfile: !!profile });
     await supabase.auth.signOut();
     return jsonError('invalid_admin_credentials', 401);
   }
