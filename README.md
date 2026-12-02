@@ -134,6 +134,40 @@ SMOKE_BODA_PHONE=07… SMOKE_BODA_PIN=1234 [mêmes variables] npm run smoke:prod
 
 ---
 
+### 3.5 Dépannage : « Something went wrong. Please try again. »
+
+Ce message générique cache la vraie erreur à l'utilisateur, mais **elle est écrite en entier** (message, code, status, details, hint) :
+
+- **côté serveur** : Vercel → votre projet → *Logs* (ou le terminal de `npm run dev`), lignes `[boda:<route>:<étape>]` ;
+- **côté navigateur** : console, ligne `[boda] generic error shown. Raw error: …`.
+
+Pour un diagnostic automatique de la configuration : `npm run doctor` (variables, configuration d'auth, tables, fonctions, bucket ; chaque ✗ dit quoi corriger).
+
+Cause la plus fréquente : **le fournisseur « Email » de Supabase est désactivé**
+(log : `422 … email_provider_disabled`). L'app s'en sert en interne (email + mot de passe dérivés du téléphone), même si personne ne saisit jamais d'email.
+→ Supabase → *Authentication → Sign In / Providers → Email* → **Enable Email provider : ON**. Ne désactivez **que** « Allow new users to sign up » (cela n'a aucun effet sur l'app).
+
+### 3.6 Performance : ce qui rend l'app rapide, et comment le vérifier
+
+**Mesuré avec `npm run bench:db`** (vraies migrations, 100 000 courses, rôles réels avec RLS) :
+
+| Requête | Avant | Après |
+|---|---|---|
+| `sweep_rides()` (appelée par **chaque** application ouverte toutes les 30 s) | 2,7 ms à 5 000 courses → **51 ms** à 100 000 | **2 ms**, indépendant du volume |
+| `admin_daily_series(14)` | 120 ms à 100 000 courses | 28 ms |
+
+Ce qui a été fait (migration `20261124000000_performance.sql`, aussi disponible à coller dans le SQL Editor : `supabase/apply/4_performance.sql`) :
+index partiels pour le balayage (auto-confirmation, expiration, courses bloquées), un seul balayage à la fois (les autres téléphones n'attendent plus derrière), série quotidienne limitée aux jours affichés.
+
+Côté application :
+- **Région Vercel** : `vercel.json` fixe `dub1` (Dublin), proche d'un projet Supabase en `eu-west-1` (Irlande). Sans cela Vercel utilise Washington et chaque aller-retour serveur → base traverse l'Atlantique. **Si votre projet Supabase est dans une autre région, changez-la** (Supabase → Project settings → Infrastructure → Region ; liste : https://vercel.com/docs/regions).
+- **Le proxy ne fait plus d'appel réseau à chaque navigation** : la session est vérifiée localement (`getClaims()`), avec retour automatique à la vérification serveur si le projet utilise l'ancienne clé de signature. Les routes API et la base (RLS) revérifient toujours.
+- Chargement du profil Boda en **un seul aller-retour** (2 requêtes en parallèle au lieu de 2 à la suite).
+- **Interrogation de secours à moitié moins fréquente quand Realtime fonctionne** (`src/lib/safetyPoll.ts`), pleine vitesse dès qu'il est coupé ; un Boda disponible passe de ~19 à ~12 requêtes/min, un client de ~12 à ~9. Le rafraîchissement périodique ne relit plus que la ligne Boda (1 requête au lieu de 2 + les courses).
+- L'écran du Boda ne se redessine plus chaque seconde quand aucune demande n'est en attente.
+
+Pour **mesurer chez vous** : `npm run bench:db` (base) ; dans Chrome → DevTools → Network, filtrer sur `supabase.co` : chaque requête affiche sa durée. Si une requête dépasse 1 s de façon répétée, notez son nom (`rpc/...` ou table) : c'est elle qu'il faut optimiser.
+
 ## 4. Données de démo
 
 `npm run seed` crée **5 Bodas** et **3 clients** (mélange EN / SW), 3 Bodas en ligne autour du centre-ville, 1 Boda hors ligne, 1 Boda *pending* (pour démontrer la validation), et **14 jours d'historique** (≈110 demandes, dont un couple « suspect » qui enchaîne 12 courses) pour que le dashboard ne soit pas vide.
@@ -232,6 +266,10 @@ Pour corriger : éditez `messages/sw.json` (en gardant les `{variables}`), puis 
 |---|---|
 | `npm run test:db` | Exécute **toutes les migrations** dans un Postgres embarqué (PGlite) : RLS (anon / client / Boda / admin), machine d'états, comptage, drapeaux suspects, auto-confirmation, expiration, Bodas silencieux, fonctions admin, **destination facultative (aucune / texte / texte + épingle / lieu fréquent / épingle seule : cycle complet de chacune), lieux fréquents (droits, RLS), migration sur une base contenant déjà des courses** (287 assertions, dont tout le cycle Shopping : RLS des articles et du téléphone, étapes, reçus bloquants côté base, signalements, comptage et auto-confirmation, statistiques admin) |
 | `node supabase/tests/alerts.test.mjs` (inclus dans `test:db`) | Alertes admin : détection (mot entier, 2 mots, idempotence), interrupteurs, erreur de détection sans effet sur la commande, **aucune lecture possible par un client / un Boda / anon**, rétention, avis, et que rien d'autre n'a bougé (97 assertions) |
+
+| `npm run test:db` | Exécute la **vraie migration** dans un Postgres embarqué (PGlite) : RLS (anon / client / Boda / admin), machine d'états, comptage, drapeaux suspects, auto-confirmation, expiration, Bodas silencieux, fonctions admin (70 assertions) |
+| `npm run bench:db` | Mesure les temps de chaque requête sur 5 000 et 100 000 courses (détecte les parcours complets de table) |
+| `npm run test:unit` | Normalisation des téléphones (+254…, 07…, 7…, avec espaces/tirets → même format stocké) |
 | `npm run typecheck` / `npm run lint` | Types (dont clés de traduction) et ESLint |
 | `npm run i18n:check` | Cohérence EN / SW |
 

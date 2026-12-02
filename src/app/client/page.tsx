@@ -28,7 +28,7 @@ export default function ClientHomePage() {
   const consent = useGeoConsent('client');
   const fmt = useFormat();
   const { rides, loaded, reload } = useMyRides('client', user?.id);
-  useSweep(ready, reload);
+  useSweep(ready); // rides arrive through Realtime + the safety poll: no extra refetch per sweep
   const shopping = useShoppingDraft();
   const [mode, setMode] = useState<'home' | 'ride'>('home');
 

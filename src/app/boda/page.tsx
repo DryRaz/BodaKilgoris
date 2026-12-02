@@ -33,7 +33,7 @@ export default function BodaHomePage() {
   const tn = useTranslations('notify');
   const te = useErrorMessage();
   const toast = useToast();
-  const { ready, user, profile, boda, refresh } = useRequireRole('boda');
+  const { ready, user, profile, boda, refreshBoda } = useRequireRole('boda');
   const consent = useGeoConsent('boda');
 
   const { rides, reload } = useMyRides('boda', user?.id);
@@ -42,12 +42,15 @@ export default function BodaHomePage() {
 
   const approved = boda?.status === 'approved';
   const available = !!boda?.is_available;
-  const now = useNow(1000, ready);
+  // a 1 s clock re-renders the whole screen: only needed while a request is counting down
+  const hasOpenRequest = rides.some((r) => r.status === 'requested');
+  const now = useNow(hasOpenRequest ? 1000 : 15_000, ready);
 
+  // The sweep can switch this Boda off (silent phone) or change his status: re-read only his own row.
+  // Rides arrive through Realtime / their own safety poll, so they are not refetched here.
   const onSwept = useCallback(() => {
-    void reload();
-    void refresh();
-  }, [reload, refresh]);
+    void refreshBoda();
+  }, [refreshBoda]);
   useSweep(ready, onSwept);
 
   const current = rides.find((r) => RUNNING_RIDE_STATUSES.includes(r.status));
@@ -70,7 +73,7 @@ export default function BodaHomePage() {
   // ---- GPS: only while available or in a running ride; stops completely otherwise ----
   const tracking = useBodaTracking({
     active: ready && approved && (available || !!current),
-    onRejected: () => void refresh(),
+    onRejected: () => void refreshBoda(),
     onGeoError: (e) => toast.show(tg(e.code === 'denied' ? 'denied' : e.code === 'timeout' ? 'timeout' : 'unavailable'), 'error'),
   });
   useWakeLock(ready && available);
@@ -85,10 +88,10 @@ export default function BodaHomePage() {
     const supabase = getSupabase();
     const channel = supabase
       .channel(`my-boda-${userId}`)
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'boda_profiles', filter: `user_id=eq.${userId}` }, () => void refresh())
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'boda_profiles', filter: `user_id=eq.${userId}` }, () => void refreshBoda())
       .subscribe();
     return () => void supabase.removeChannel(channel);
-  }, [userId, refresh]);
+  }, [userId, refreshBoda]);
 
   // ---- alert on every new request ----
   const seen = useRef(new Set<string>());
@@ -112,7 +115,7 @@ export default function BodaHomePage() {
         p_available: true, p_lat: fix.lat, p_lng: fix.lng, p_accuracy: Math.round(fix.accuracy),
       });
       if (error) throw error;
-      await refresh();
+      await refreshBoda();
       void ensureNotificationPermission();
     } catch (e) {
       toast.show(e instanceof GeoError ? tg(e.code === 'denied' ? 'denied' : e.code === 'timeout' ? 'timeout' : e.code === 'unsupported' ? 'unsupported' : 'unavailable') : te(e), 'error');
@@ -125,7 +128,7 @@ export default function BodaHomePage() {
     setSwitching(true);
     const { error } = await getSupabase().rpc('set_availability', { p_available: false });
     if (error) toast.show(te(error), 'error');
-    await refresh();
+    await refreshBoda();
     setSwitching(false);
   }
 
@@ -133,7 +136,7 @@ export default function BodaHomePage() {
     setAnswering({ id, action });
     const { error } = await getSupabase().rpc(action === 'accept' ? 'accept_ride' : 'decline_ride', { p_ride_id: id });
     if (error) toast.show(te(error), 'error');
-    await Promise.all([reload(), refresh()]);
+    await Promise.all([reload(), refreshBoda()]);
     setAnswering(null);
   }
 
@@ -154,7 +157,7 @@ export default function BodaHomePage() {
           <Card className="space-y-3">
             <h2 className="text-xl font-extrabold">{t('addPhotoTitle')}</h2>
             <p className="text-base">{t('addPhotoBody')}</p>
-            <PhotoUploader onUploaded={() => void refresh()} />
+            <PhotoUploader onUploaded={() => void refreshBoda()} />
           </Card>
         )}
 
@@ -163,7 +166,7 @@ export default function BodaHomePage() {
             <div className="text-5xl" aria-hidden>⏳</div>
             <h2 className="text-2xl font-extrabold">{t('pendingTitle')}</h2>
             <p className="text-base">{t('pendingBody')}</p>
-            <Button variant="secondary" onClick={() => void refresh()}>{t('refresh')}</Button>
+            <Button variant="secondary" onClick={() => void refreshBoda()}>{t('refresh')}</Button>
           </Card>
         )}
 
@@ -194,8 +197,8 @@ export default function BodaHomePage() {
             )}
 
             {current && (current.type === 'shopping'
-              ? <BodaShoppingOrder ride={current} myPos={myPos} onChanged={() => void Promise.all([reload(), refresh()])} />
-              : <BodaActiveRide ride={current} myPos={myPos} onChanged={() => void Promise.all([reload(), refresh()])} />)}
+              ? <BodaShoppingOrder ride={current} myPos={myPos} onChanged={() => void Promise.all([reload(), refreshBoda()])} />
+              : <BodaActiveRide ride={current} myPos={myPos} onChanged={() => void Promise.all([reload(), refreshBoda()])} />)}
 
             {!current &&
               pending.map((r) => (

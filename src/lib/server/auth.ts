@@ -4,6 +4,7 @@ import { NextResponse } from 'next/server';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 import { isLocale } from '@/i18n/config';
+import { logError } from './log';
 
 function pepper(): string {
   const p = process.env.AUTH_PEPPER;
@@ -59,6 +60,7 @@ export async function requireAdmin() {
   } = await supabase.auth.getUser();
   if (!user) return null;
   const admin = createSupabaseAdminClient();
-  const { data } = await admin.from('profiles').select('id, role').eq('id', user.id).maybeSingle();
+  const { data, error } = await admin.from('profiles').select('id, role').eq('id', user.id).maybeSingle();
+  if (error) logError('requireAdmin:read-profile', error);
   return data?.role === 'admin' ? { user, supabase, admin } : null;
 }
