@@ -21,13 +21,14 @@
     "check:db": "node scripts/check-db.mjs",
     "smoke:prod": "node scripts/prod-smoke.mjs",
     "test:unit": "node --test src/lib/phone.test.ts",
-    "doctor": "node scripts/doctor.mjs"
+    "doctor": "node scripts/doctor.mjs",
+    "bench:db": "node supabase/tests/perf.bench.mjs"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.118.0",
     "leaflet": "^1.9.4",
-    "next": "^16.4.2",
+    "next": "^16.4.6",
     "next-intl": "^4.14.9",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
